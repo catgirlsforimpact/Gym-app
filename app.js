@@ -46,6 +46,9 @@ function defaultState() {
     trapsTagged: true, // built-in exercises that also work the traps list "Traps"
     postureTagged: true, // built-in posture exercises list "Posture"
     stretchingTagged: true, // built-in stretches list "Stretching"
+    mobilityTagged: true, // the built-in posture session is marked as a mobility session
+    lastBackup: null, // when a backup was last exported (ISO date)
+    backupSnooze: null, // backup reminder hidden until this date (ISO)
   };
 }
 
@@ -130,11 +133,19 @@ function load() {
       s.templates = s.templates.filter(t => !gone.includes(t.id));
       s.extraRoutinesRemoved = true;
     }
+    // Mobility sessions count as workouts but not toward sets per muscle. Mark the built-in
+    // posture session once; after that the setting is yours to change in the template.
+    if (!saved.mobilityTagged) {
+      s.templates.forEach(t => { if (t.id === 'builtin-posture-session') t.mobility = true; });
+      s.mobilityTagged = true;
+    }
     // Add any new built-in exercises shipped after first launch.
     const have = new Set(s.exercises.map(e => e.id));
     DEFAULT_EXERCISES.forEach(e => { if (!have.has(e.id)) s.exercises.push({ ...e, tips: [...e.tips], note: '', custom: false }); });
     // Built-in tips were rewritten: use the new ones, and keep any tips you wrote yourself
     // (anything that was never a built-in tip) after them.
+    // The old built-in tips (legacy-tips.js) are no longer loaded; if very old data turns up,
+    // its old tips are kept as your own instead of being dropped.
     if ((saved.tipsVersion || 1) < TIPS_VERSION) {
       const legacy = typeof LEGACY_TIPS === 'object' ? LEGACY_TIPS : {};
       s.exercises.forEach(ex => {
@@ -332,14 +343,48 @@ async function exportBackup() {
   // Inside claude.ai the page can't download files itself; it asks claude.ai to save it.
   const dl = window.claude?.use ? await window.claude.use('downloads').catch(() => null) : null;
   if (dl) {
-    try { await dl.save({ filename, data }); toast(`Backup saved · ${summary}`, 3500); return; }
+    try { await dl.save({ filename, data }); backupDone(); toast(`Backup saved · ${summary}`, 3500); return; }
     catch (e) { if (e?.code === 'declined') { toast('Backup not saved'); return; } }
   }
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   link.download = filename; document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  backupDone();
   toast(`Backup downloaded · ${summary}`, 3500);
+}
+
+/* Backup reminder: everything lives on this device, so nudge for a backup
+   once a month (counting from the first workout if there has never been one). */
+const BACKUP_EVERY_DAYS = 30;
+function backupDone() {
+  state.lastBackup = new Date().toISOString(); state.backupSnooze = null; save();
+  if (tab === 'train') render();
+  const el = $('#last-backup'); if (el) el.textContent = lastBackupText();
+}
+const daysSinceIso = iso => Math.floor((Date.now() - new Date(iso)) / DAY);
+function lastBackupText() {
+  if (!state.lastBackup) return 'No backup yet.';
+  const d = daysSinceIso(state.lastBackup);
+  return `Last backup: ${d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`}.`;
+}
+function backupDue() {
+  if (state.workouts.length < 3) return false;
+  if (state.backupSnooze && new Date(state.backupSnooze) > new Date()) return false;
+  return daysSinceIso(state.lastBackup || firstWorkoutTime()) >= BACKUP_EVERY_DAYS;
+}
+function backupCard() {
+  if (!backupDue()) return '';
+  return `<div class="card draft-card backup-card">
+    <div style="min-width:0">
+      <div class="title">Time for a backup</div>
+      <div class="sub">${esc(lastBackupText())} Your workouts are only saved on this device.</div>
+    </div>
+    <div class="row" style="gap:12px;flex-shrink:0">
+      <button class="link" data-act="backup-later">Later</button>
+      <button class="btn sm" data-act="export">Back up</button>
+    </div>
+  </div>`;
 }
 
 async function importBackup(file) {
@@ -458,9 +503,17 @@ const byDate = (a, b) => new Date(a.date) - new Date(b.date);
 // Sets per muscle in the last 7 days. The main muscle counts a full set,
 // helper muscles half a set (a common way to count weekly volume).
 // With a time frame (see statsRange), counts every set in it instead.
+// Mobility sessions (posture, stretching) count as workouts but not toward sets per muscle.
+// The template's setting decides, so changing it also updates past sessions of that template.
+// Older workouts didn't record their template, so they match by name.
+function isMobility(w) {
+  const t = w.templateId ? state.templates.find(x => x.id === w.templateId) : state.templates.find(x => x.name === w.title);
+  return t ? !!t.mobility : !!w.mobility;
+}
+
 function setsPerMuscle(days = 7, range = null) {
   const since = daysAgo(days), out = {};
-  state.workouts.filter(w => range ? inRange(w, range) : new Date(w.date) >= since).forEach(w => w.entries.forEach(en => {
+  state.workouts.filter(w => !isMobility(w) && (range ? inRange(w, range) : new Date(w.date) >= since)).forEach(w => w.entries.forEach(en => {
     const ex = exById(en.exerciseId); if (!ex) return;
     const n = en.sets.length;
     // Only real muscles count; tags like "Posture" are filters, not muscles.
@@ -605,6 +658,7 @@ views.train = () => {
       <button class="btn block" data-act="start">Start workout</button>
       <div class="count-line">${c.month}${goalValue('month') ? ` of ${goalValue('month')}` : ''} workout${(goalValue('month') || c.month) === 1 ? '' : 's'} this month · ${c.year}${goalValue('year') ? ` of ${goalValue('year')}` : ''} this year</div>
       ${state.workouts.length ? `<button class="btn ghost block" style="margin-top:10px" data-act="repeat">Repeat last workout</button>` : ''}
+      ${backupCard()}
       ${draftUnsaved() ? (d => `<div class="card draft-card">
         <div style="min-width:0">
           <div class="title">Unfinished template</div>
@@ -769,6 +823,7 @@ function entryBlock(en, i, n = 1) {
   const sg = suggestNext(en.exerciseId);
   const dropped = offPlan(en);
   const weightsMissing = sg && sg.w > 0 && (en.sets.length < sg.count || en.sets.some(x => String(x.w) !== String(sg.w)));
+  const timed = isTimed(ex); // holds and stretches: seconds only, no weight
   return `
     <div class="card entry" data-entry="${i}">
       <div class="entry-head">
@@ -783,12 +838,12 @@ function entryBlock(en, i, n = 1) {
           <button class="link" data-act="remove-entry" data-i="${i}">Remove</button>
         </div>
       </div>
-      <div class="sets-grid">
-        <span class="h">Set</span><span class="h" style="text-align:center">${state.unit}</span><span class="h" style="text-align:center">Reps</span><span></span>
+      <div class="sets-grid ${timed ? 'timed' : ''}">
+        <span class="h">Set</span>${timed ? '' : `<span class="h" style="text-align:center">${state.unit}</span>`}<span class="h" style="text-align:center">${timed ? 'Seconds' : 'Reps'}</span><span></span>
         ${en.sets.map((s, j) => `
           <span class="n">${j + 1}</span>
-          <input inputmode="decimal" data-set="${i}:${j}:w" value="${esc(s.w)}" placeholder="${fmt(hintW(j))}" aria-label="Weight set ${j + 1}" />
-          <input inputmode="numeric" data-set="${i}:${j}:r" value="${esc(s.r)}" placeholder="${hintR(j)}" aria-label="Reps set ${j + 1}" />
+          ${timed ? '' : `<input inputmode="decimal" data-set="${i}:${j}:w" value="${esc(s.w)}" placeholder="${fmt(hintW(j))}" aria-label="Weight set ${j + 1}" />`}
+          <input inputmode="numeric" data-set="${i}:${j}:r" value="${esc(s.r)}" placeholder="${hintR(j)}" aria-label="${timed ? 'Seconds' : 'Reps'} set ${j + 1}" />
           <button class="x" data-act="remove-set" data-i="${i}" data-j="${j}" aria-label="Remove set">×</button>
         `).join('')}
       </div>
@@ -797,7 +852,7 @@ function entryBlock(en, i, n = 1) {
         ${weightsMissing ? `<button class="link" data-act="apply-suggest" data-i="${i}">Use</button>` : ''}
       </div>` : ''}
       <div class="row between" style="margin-top:10px">
-        <span class="prev">${last ? `Last (${relDay(last.date)}): ${last.sets.map(s => `${fmt(num(s.w))}×${num(s.r)}`).join(', ')}` : 'First time, have fun'}</span>
+        <span class="prev">${last ? `Last (${relDay(last.date)}): ${last.sets.map(s => timed ? `${num(s.r)} s` : `${fmt(num(s.w))}×${num(s.r)}`).join(', ')}` : 'First time, have fun'}</span>
         <button class="btn ghost sm" data-act="add-set" data-i="${i}">+ Set</button>
       </div>
     </div>`;
@@ -1002,7 +1057,7 @@ function draftUnsaved() {
   const d = state.templateDraft;
   if (!d) return false;
   const saved = state.templates.find(t => t.id === d.id);
-  if (saved) return JSON.stringify([saved.name, saved.entries]) !== JSON.stringify([d.name, d.entries]);
+  if (saved) return JSON.stringify([saved.name, saved.entries, !!saved.mobility]) !== JSON.stringify([d.name, d.entries, !!d.mobility]);
   return !!(d.name?.trim() || d.entries?.length);
 }
 
@@ -1020,7 +1075,9 @@ function startFromTemplate(t) {
       sets: Array.from({ length: Math.max(1, en.sets) }, (_, i) => ({ w: prev[i]?.w ?? prev[prev.length - 1]?.w ?? '', r: '' })),
     };
   }));
-  state.active.title = t.name; state.active.templateId = t.id; save(); render();
+  state.active.title = t.name; state.active.templateId = t.id;
+  if (t.mobility) state.active.mobility = true; // kept with the workout in case the template is deleted
+  save(); render();
 }
 
 function templateFromWorkout(w) {
@@ -1055,12 +1112,17 @@ function editTemplate(draft, { keepScroll = false, moved = -1 } = {}) {
         <button class="x" data-act="t-remove" data-i="${i}" aria-label="Remove">×</button>
       </div>`).join('')}</div>` : `<div class="muted small">No exercises yet.</div>`}
     <button class="btn ghost block" style="margin-top:14px" data-act="t-add">+ Add exercise</button>
+    <label class="row small t-mobility">
+      <input type="checkbox" id="t-mobility" ${draft.mobility ? 'checked' : ''} />
+      <span>Mobility session<span class="muted">Counts as a workout, but not toward sets per muscle. No automatic rest timer.</span></span>
+    </label>
     <button class="btn block" style="margin-top:10px" data-act="t-save">Save template</button>
     ${!isNew ? `<button class="btn danger block" style="margin-top:6px" data-act="t-delete">Delete template</button>` : ''}
   `, sheet => {
     sheetKind = 'template';
     sheet.scrollTop = scroll;
     $('#t-name', sheet).addEventListener('input', e => { templateDraft.name = e.target.value; state.templateDraft = templateDraft; save(); });
+    $('#t-mobility', sheet).addEventListener('change', e => { templateDraft.mobility = e.target.checked; state.templateDraft = templateDraft; save(); });
   });
 }
 
@@ -1500,6 +1562,8 @@ afterRender.exercises = () => {
 /* ---------- Progress ---------- */
 let progressEx = null;
 let progressChart = 'workouts'; // weekly chart: workouts | sets | volume
+const HISTORY_SHOWN = 10; // History lists the latest ones; the rest are behind "Show all"
+let historyAll = false;
 
 function muscleSection(r = null) {
   const sets = setsPerMuscle(7, r);
@@ -1519,7 +1583,7 @@ function muscleSection(r = null) {
   return `<div class="label">Sets per muscle · ${r ? `weekly average, ${esc(r.title.toLowerCase())}` : 'last 7 days'}</div>
     <div class="card">
       ${rows || `<div class="muted small">${r ? (r.year ? `No sets in ${r.year} yet.` : 'No sets yet.') : 'No sets in the last 7 days yet.'}</div>`}
-      <div class="small muted" style="margin-top:10px">A full bar is 20 sets${r ? ' a week' : ''}. Around 10–20 sets a week per muscle is a common target for growth. The main muscle of an exercise counts a full set, helper muscles half.</div>
+      <div class="small muted" style="margin-top:10px">A full bar is 20 sets${r ? ' a week' : ''}. Around 10–20 sets a week per muscle is a common target for growth. The main muscle of an exercise counts a full set, helper muscles half.${state.templates.some(t => t.mobility) ? ' Mobility sessions are left out.' : ''}</div>
     </div>`;
 }
 
@@ -1695,7 +1759,9 @@ views.progress = () => {
     ${bodyweightSection()}
 
     <div class="label">History${r ? ` · ${esc(r.title.toLowerCase())}` : ''}</div>
-    ${sorted.length ? `<div class="list">${sorted.map(workoutRow).join('')}</div>` : `<div class="muted small">No workouts ${r ? esc(r.label) : ''} yet.</div>`}
+    ${sorted.length ? `<div class="list">${(historyAll ? sorted : sorted.slice(0, HISTORY_SHOWN)).map(workoutRow).join('')}</div>
+      ${sorted.length > HISTORY_SHOWN ? `<button class="btn ghost block" style="margin-top:10px" data-act="history-all">${historyAll ? 'Show fewer' : `Show all ${sorted.length} workouts`}</button>` : ''}`
+      : `<div class="muted small">No workouts ${r ? esc(r.label) : ''} yet.</div>`}
   `;
 };
 
@@ -1918,7 +1984,7 @@ function openWorkout(id) {
     </div>
     ${w.entries.map(en => `
       <div class="label">${esc(exById(en.exerciseId)?.name || 'Unknown')}</div>
-      <div class="small">${en.sets.map((s, i) => `<div class="row between" style="padding:4px 0"><span class="muted">Set ${i + 1}</span><span>${fmt(s.w)} ${state.unit} × ${s.r}</span></div>`).join('')}</div>
+      <div class="small">${en.sets.map((s, i) => `<div class="row between" style="padding:4px 0"><span class="muted">Set ${i + 1}</span><span>${isTimed(exById(en.exerciseId)) ? `${s.r} seconds` : `${fmt(s.w)} ${state.unit} × ${s.r}`}</span></div>`).join('')}</div>
     `).join('')}
     <div class="label">Notes</div>
     <textarea id="w-note" placeholder="Add a note to this workout">${esc(w.note)}</textarea>
@@ -1969,7 +2035,7 @@ function openSettings() {
         <button class="btn sm" data-act="recover-data">Restore it</button>
       </div>` : '')(recoverableCopy())}
     <div class="label">Your data</div>
-    <p class="small muted" style="margin-top:0">Everything is stored on this device. Export a backup now and then.</p>
+    <p class="small muted" style="margin-top:0">Everything is stored on this device. Export a backup now and then. <span id="last-backup">${esc(lastBackupText())}</span></p>
     <div class="row">
       <button class="btn ghost" style="flex:1" data-act="export">Export backup</button>
       <label class="btn ghost" style="flex:1">Import<input type="file" id="import-file" accept="application/json" hidden /></label>
@@ -2025,6 +2091,11 @@ document.addEventListener('click', e => {
     case 'start': startWorkout(); break;
     case 'edit-goals': editGoals(); break;
     case 'progress-chart': progressChart = el.dataset.v; render(); break;
+    case 'history-all': {
+      historyAll = !historyAll;
+      const y = window.scrollY; render(); window.scrollTo(0, y); // stay at the list
+      break;
+    }
     case 'stats-range': state.statsRange = el.dataset.v; save(); render(); break;
     case 'save-goals': {
       const read = sel => { const v = $(sel).value.trim(); if (!v) return null; const n = parseInt(v, 10); return n > 0 && n < 10000 ? n : NaN; };
@@ -2274,6 +2345,12 @@ document.addEventListener('click', e => {
       break;
     }
     case 'export': exportBackup(); break;
+    case 'backup-later': {
+      const d = new Date(); d.setDate(d.getDate() + 7);
+      state.backupSnooze = d.toISOString(); save(); render();
+      toast('I’ll remind you again in a week');
+      break;
+    }
     case 'edit-start': {
       if (!a) break;
       let val = timeValue(a.date);
@@ -2337,8 +2414,12 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (!state.active || !t.dataset.set?.endsWith(':r') || num(t.value) <= 0) return;
-  checkExerciseMilestone(+t.dataset.set.split(':')[0]);
-  if (state.autoRest) startRest();
+  const i = +t.dataset.set.split(':')[0];
+  checkExerciseMilestone(i);
+  // No automatic rest after holds and stretches, or anywhere in a mobility session.
+  const ex = exById(state.active.entries[i]?.exerciseId);
+  const noRest = isMobility(state.active) || isTimed(ex) || exGroups(ex).includes('Stretching');
+  if (state.autoRest && !noRest) startRest();
 });
 
 // Enter in the body weight field logs it.
@@ -2354,6 +2435,8 @@ render();
 renderRest();
 renderStretch();
 updateWakeLock();
+// Ask the browser not to clear the saved data when the device runs low on space.
+navigator.storage?.persisted?.().then(p => p || navigator.storage.persist()).catch(() => {});
 save(); // records this period's goals in the history
 setTimeout(maybeGoalPrompt, 400);
 // The app may stay open over New Year's or midsummer: check again when it comes back.

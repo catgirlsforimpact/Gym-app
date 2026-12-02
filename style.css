@@ -188,7 +188,8 @@ main { max-width: 640px; margin: 0 auto; padding: 4px 20px 24px; }
 .entry-name { font-weight: 600; }
 .entry-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sets-grid { display: grid; grid-template-columns: 28px 1fr 1fr 28px; gap: 8px; align-items: center; }
-.sets-grid .h { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.sets-grid.timed { grid-template-columns: 28px 1fr 28px; }
+.sets-grid .h {font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .sets-grid .n { color: var(--muted); font-size: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 .sets-grid input { text-align: center; padding: 8px; font-variant-numeric: tabular-nums; }
 .x { color: var(--muted); font-size: 18px; line-height: 1; }
@@ -394,7 +395,11 @@ input[type="checkbox"] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .entry.moved { animation: none; } }
 
 /* Unfinished template */
-.draft-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; border-color: var(--accent); }
+.t-mobility { margin-top: 16px; align-items: flex-start; cursor: pointer; }
+.t-mobility input { width: auto; margin: 2px 0 0; flex-shrink: 0; }
+.t-mobility .muted { display: block; margin-top: 2px; }
+.backup-card .sub { white-space: normal; }
+.draft-card {display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; border-color: var(--accent); }
 .draft-card .title { font-weight: 600; }
 .draft-card .sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

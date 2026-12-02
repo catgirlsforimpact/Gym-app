@@ -1086,8 +1086,9 @@ const DEFAULT_EXERCISES = [
 // Ready-made routine from the posture and stretching plan. Added to your templates once;
 // after that they're yours to edit or delete like any other template.
 // For a circuit done in rounds, sets = rounds. For per-side holds, one set per side.
+// mobility: counts as a workout, but not toward sets per muscle.
 const BUILTIN_TEMPLATES = [
-  { id: "builtin-posture-session", name: "Posture, core and back session", entries: [
+  { id: "builtin-posture-session", name: "Posture, core and back session", mobility: true, entries: [
     { exerciseId: "breathing-90-90", sets: 2 },
     { exerciseId: "cat-cow", sets: 1 },
     { exerciseId: "thoracic-open-book", sets: 2 },
