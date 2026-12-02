@@ -228,3 +228,35 @@ const PHRASES = {
     'Good girl. Those thighs are going to look stunning in a summer dress.',
   ],
 };
+
+// Goal prompts. Shown once a year when the year changes, and once at midyear (July).
+// Shown even when motivational phrases are off in Settings, so keep them neutral:
+// tough love, but nothing about cats, looks or gender. {year} is replaced with the year.
+const GOAL_PHRASES = {
+  // First time you open the app in a new year
+  newYear: [
+    'Last year built the base. This year, build on it.',
+    'Set the goal. Then show up for it. No excuses.',
+    'A new year changes nothing by itself. You do. Set the goal.',
+    'Pick a goal that scares you a little. Then earn it, week by week.',
+    'Twelve months. Nobody is going to do the work for you.',
+  ],
+
+  // First time you open the app from July on. These can show whatever the first half looked like.
+  midYear: [
+    'Halfway there. The second half is where it shows, so don\'t slow down now.',
+    'Six months down, six to go. Make every one of them count.',
+  ],
+  // ...plus these when you reached your goal for January–June
+  midYearReached: [
+    'You hit your first-half goal. Good. Now do it again.',
+    'Goal reached. Don\'t get comfortable. Raise the bar for the next six months.',
+    'You proved you can do it. That means no excuses for the second half.',
+  ],
+  // ...or these when you didn't reach it
+  midYearMissed: [
+    'You missed your first-half goal. Own it, then do better in the next six months.',
+    'The first half didn\'t happen. The second half still can. Get to work.',
+    'No more "next week". Set a goal for the next six months and stick to it.',
+  ],
+};

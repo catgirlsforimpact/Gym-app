@@ -444,3 +444,23 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .stretch-actions { display: flex; gap: 10px; }
 .stretch-actions .btn { flex: 1; padding: 13px; font-size: 16px; }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+
+/* Goals: three goal boxes, history and the new-year / midyear prompts */
+.goal-inputs { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+.goal-links { display: flex; gap: 16px; }
+.goal-phrase { font-size: 17px; line-height: 1.45; font-weight: 500; margin: 12px 0 0; }
+.goal-recap { margin-top: 10px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.goal-recap b { color: var(--text); }
+.hist-year { margin-bottom: 10px; }
+.hist-row { display: grid; grid-template-columns: 1fr auto 76px; align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.hist-row.hist-top { border-top: 0; padding-top: 0; font-size: 17px; }
+.hist-row.hist-top .hist-name { font-weight: 600; }
+.hist-count { font-variant-numeric: tabular-nums; color: var(--muted); }
+.hist-count b { color: var(--text); }
+.hist-status { text-align: right; }
+.hist-label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 14px 0 2px; }
+
+/* Progress: stats time frame switch */
+.range-seg { display: flex; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+.range-seg::-webkit-scrollbar { display: none; }
+.range-seg button { flex: 1 0 auto; white-space: nowrap; }

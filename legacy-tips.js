@@ -1,4 +1,4 @@
-// Built-in form tips from earlier app versions (v1 and v2).
+// Built-in form tips from earlier app versions (v1, v2 and v3).
 // Used once to tell built-in tips apart from tips you wrote yourself when
 // the built-in tips are replaced. Not shown anywhere in the app.
 const LEGACY_TIPS = {
@@ -272,3 +272,136 @@ const LEGACY_TIPS = {
   "Once bodyweight is easy, add a band or a dumbbell on your hips."
  ]
 };
+
+// Built-in tips from v3, replaced in v4 by the tips from the posture and stretching plan.
+const LEGACY_TIPS_V3 = {
+ "cat-cow": [
+  "Start on hands and knees, hands under your shoulders and knees under your hips.",
+  "Breathe in and let your belly drop, lifting your chest and tailbone (cow).",
+  "Breathe out and round your back toward the ceiling, tucking your chin and tailbone (cat).",
+  "Move slowly and try to move one section of your spine at a time.",
+  "A warm-up to loosen the spine. Log the reps with weight 0."
+ ],
+ "thoracic-open-book": [
+  "Lie on your side with your knees bent to 90° and your arms straight out in front of you, palms together.",
+  "Keep your knees together and on the floor the whole time.",
+  "Lift your top arm up and over to the other side, following your hand with your eyes.",
+  "Let your upper back rotate open as far as is comfortable, then breathe out and relax into it.",
+  "Bring the arm back slowly. Log the reps per side."
+ ],
+ "thoracic-extension": [
+  "Lie with a foam roller across your upper back, just below your shoulder blades, knees bent and feet flat.",
+  "Support your head with your hands and keep your hips on the floor.",
+  "Lean back over the roller, letting your upper back arch over it, then come back up.",
+  "Move the roller up a few centimetres and repeat. Keep it on your upper back, never your lower back.",
+  "No roller? Sit in a chair with a low back, hands behind your head, and lean back over the top of it.",
+  "Go slowly and breathe out as you lean back."
+ ],
+ "dead-bug": [
+  "Lie on your back with your arms straight up and your knees bent at 90° over your hips.",
+  "Press your lower back gently into the floor and keep it there.",
+  "Slowly lower the opposite arm and leg toward the floor.",
+  "Go only as low as you can without your back lifting.",
+  "Return and switch sides. Breathe out as you reach."
+ ],
+ "bird-dog": [
+  "Start on hands and knees, hands under your shoulders and knees under your hips.",
+  "Brace your core so your back stays flat, as if balancing a cup of water on it.",
+  "Slowly reach one arm forward and the opposite leg back until both are in line with your body.",
+  "Hold for 2 seconds without letting your hips tip or your lower back arch.",
+  "Return slowly and switch sides. Log the reps per side."
+ ],
+ "glute-bridge": [
+  "Lie on your back, knees bent, feet flat and hip-width apart, heels about a hand's length from your glutes.",
+  "Brace by gently pressing your lower back into the floor.",
+  "Push through your heels and lift your hips until your body is straight from shoulders to knees.",
+  "Squeeze your glutes for a second or two at the top without arching your lower back.",
+  "Lower slowly. Add a band above your knees or a weight on your hips to progress."
+ ],
+ "stomach-vacuum": [
+  "Stand, kneel or lie on your back, whichever lets you relax your belly.",
+  "Breathe out fully, emptying your lungs.",
+  "Draw your belly button in toward your spine as far as you can.",
+  "Hold it there while taking small, shallow breaths.",
+  "This trains the deep corset-like muscle that pulls the waist in.",
+  "Log the seconds you hold as reps with weight 0. Start at 10–15 s and build up."
+ ],
+ "chin-tuck": [
+  "Lie on your back with your knees bent and your head resting on the floor.",
+  "Gently nod your chin down as if making a double chin, keeping the back of your head on the floor.",
+  "Hold for 5–10 seconds. You should feel the front of your neck working, not your jaw.",
+  "Relax and repeat. This trains the deep neck muscles that keep your head from drifting forward.",
+  "Once 10 × 10 s is easy: tuck your chin, then lift your head 2–3 cm off the floor and hold.",
+  "Log the reps; write the hold time in your notes."
+ ],
+ "prone-ytw": [
+  "Lie face-down on the floor or an incline bench, with no weight or very light dumbbells.",
+  "Y: arms forward in a Y shape, thumbs up. Lift them a few centimetres and hold briefly.",
+  "T: arms straight out to the sides, thumbs up. Lift and squeeze your shoulder blades together.",
+  "W: bend your elbows and pull them toward your hips, making a W. Squeeze your shoulder blades down and back.",
+  "Keep your neck long and your chin slightly tucked; don't look up.",
+  "Do all reps of one letter, then the next. Log the reps of one letter."
+ ],
+ "wall-slide": [
+  "Stand with your back against a wall, feet a small step forward, knees soft.",
+  "Press your lower back, upper back and head gently against the wall.",
+  "Raise your arms into a goal-post shape, elbows and the backs of your hands touching the wall if you can.",
+  "Slide your arms up the wall as far as you can while keeping contact and your ribs down.",
+  "Pull your shoulder blades down as you slide back to the start.",
+  "Go slowly. If your back arches off the wall, don't slide as high."
+ ],
+ "scapular-pushup": [
+  "Start in a push-up position against a wall, on your knees or on your toes, arms straight.",
+  "Without bending your elbows, let your chest sink so your shoulder blades come together.",
+  "Then push the floor or wall away so your shoulder blades spread apart and your upper back rounds slightly.",
+  "Your arms stay straight the whole time; only your shoulder blades move.",
+  "This trains the muscle that holds your shoulder blades flat against your ribs."
+ ],
+ "band-pull-apart": [
+  "Hold a light band in front of your chest with straight arms, hands about shoulder-width apart.",
+  "Stand tall with your ribs down and shoulders away from your ears.",
+  "Pull the band apart by moving your arms out to the sides until it touches your chest.",
+  "Squeeze your shoulder blades together for a moment.",
+  "Return slowly; don't let the band snap back.",
+  "Use a lighter band if you shrug or arch your back to finish the rep. Log reps with weight 0."
+ ],
+ "doorway-chest-stretch": [
+  "Stand in a doorway and place your forearm on the frame, elbow slightly above shoulder height.",
+  "Step forward with the same-side foot until you feel a stretch across your chest and the front of your shoulder.",
+  "Keep your chest tall and your shoulder down; don't let it roll forward.",
+  "Breathe slowly and relax into the stretch. It should never pinch.",
+  "This reaches the small chest muscle that pulls the shoulders forward.",
+  "Log the seconds per side as reps with weight 0."
+ ],
+ "hip-flexor-stretch": [
+  "Kneel on one knee on a pad, the other foot flat in front of you.",
+  "Squeeze the glute of the kneeling leg and tuck your pelvis slightly under.",
+  "Shift your hips forward a little until you feel a stretch at the front of the kneeling hip.",
+  "Stay tall; don't arch your lower back to go further.",
+  "Raise the arm on the kneeling side overhead for a deeper stretch.",
+  "Log the seconds per side as reps with weight 0."
+ ],
+ "upper-trap-stretch": [
+  "Sit or stand tall and hold the edge of your seat, or reach behind your back, with one hand to keep that shoulder down.",
+  "Tilt your head to bring your other ear toward that shoulder.",
+  "Rest your free hand lightly on your head for a gentle extra stretch; don't pull.",
+  "Keep your shoulders level and breathe slowly.",
+  "Log the seconds per side as reps with weight 0."
+ ],
+ "childs-pose-side-reach": [
+  "Kneel with your big toes together and your knees apart, then sit back onto your heels.",
+  "Walk your hands forward and rest your forehead on the floor.",
+  "Walk both hands over to one side until you feel a stretch along the opposite side of your back.",
+  "Breathe deeply into that side, then switch.",
+  "Log the total seconds as reps with weight 0."
+ ],
+ "wall-posture-hold": [
+  "Stand with your heels, hips, upper back and head against a wall.",
+  "Tuck your chin lightly so the back of your head touches the wall without tilting up.",
+  "Pull your shoulders down away from your ears and let your ribs drop.",
+  "Breathe normally and hold. Notice how this alignment feels.",
+  "Then step away and try to keep the same position while standing and walking.",
+  "Log the seconds as reps with weight 0."
+ ]
+};
+Object.entries(LEGACY_TIPS_V3).forEach(([id, tips]) => { LEGACY_TIPS[id] = [...(LEGACY_TIPS[id] || []), ...tips]; });
