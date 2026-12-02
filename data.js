@@ -1083,7 +1083,7 @@ const DEFAULT_EXERCISES = [
   ] },
 ];
 
-// Ready-made routines from the posture and stretching plan. Added to your templates once;
+// Ready-made routine from the posture and stretching plan. Added to your templates once;
 // after that they're yours to edit or delete like any other template.
 // For a circuit done in rounds, sets = rounds. For per-side holds, one set per side.
 const BUILTIN_TEMPLATES = [
@@ -1109,24 +1109,5 @@ const BUILTIN_TEMPLATES = [
     { exerciseId: "upper-trap-stretch", sets: 2 },
     { exerciseId: "childs-pose-side-reach", sets: 1 },
     { exerciseId: "wall-posture-hold", sets: 2 },
-  ] },
-  { id: "builtin-stretch-a", name: "Stretching routine A: front splits", entries: [
-    { exerciseId: "low-lunge", sets: 2 },
-    { exerciseId: "half-split", sets: 2 },
-    { exerciseId: "pigeon", sets: 2 },
-    { exerciseId: "supported-front-split", sets: 2 },
-  ] },
-  { id: "builtin-stretch-b", name: "Stretching routine B: all-round lower body", entries: [
-    { exerciseId: "frog-stretch", sets: 1 },
-    { exerciseId: "straddle-fold", sets: 1 },
-    { exerciseId: "butterfly-stretch", sets: 1 },
-    { exerciseId: "deep-squat-hold", sets: 1 },
-    { exerciseId: "calf-stretch-step", sets: 2 },
-  ] },
-  { id: "builtin-daily-posture", name: "Daily 5-minute posture routine", entries: [
-    { exerciseId: "chin-tuck", sets: 1 },
-    { exerciseId: "doorway-chest-stretch", sets: 2 },
-    { exerciseId: "wall-slide", sets: 1 },
-    { exerciseId: "thoracic-extension", sets: 1 },
   ] },
 ];

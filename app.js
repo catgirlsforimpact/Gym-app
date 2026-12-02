@@ -29,6 +29,7 @@ function defaultState() {
     plan: {},       // week planner: { 'y-m-d': { text, templateId } }
     templates: copyBuiltinTemplates(),  // { id, name, entries: [{ exerciseId, sets: n }] }
     builtinTemplatesAdded: true, // ready-made routines were added (once, so deleted ones stay deleted)
+    extraRoutinesRemoved: true, // the three extra ready-made routines were taken out (once)
     bodyweight: [], // { id, date, w }
     restSeconds: 90,
     autoRest: true, // start rest timer when a set's reps are entered
@@ -121,6 +122,13 @@ function load() {
       const haveT = new Set(s.templates.map(t => t.id));
       s.templates.push(...copyBuiltinTemplates().filter(t => !haveT.has(t.id)));
       s.builtinTemplatesAdded = true;
+    }
+    // Only the posture, core and back session stays built in: the other three ready-made
+    // routines (stretching A and B, daily posture) are removed once.
+    if (!saved.extraRoutinesRemoved) {
+      const gone = ['builtin-stretch-a', 'builtin-stretch-b', 'builtin-daily-posture'];
+      s.templates = s.templates.filter(t => !gone.includes(t.id));
+      s.extraRoutinesRemoved = true;
     }
     // Add any new built-in exercises shipped after first launch.
     const have = new Set(s.exercises.map(e => e.id));
