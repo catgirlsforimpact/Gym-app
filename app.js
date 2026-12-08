@@ -337,28 +337,30 @@ function summarizeBackup(d) {
 }
 
 async function exportBackup() {
-  const data = JSON.stringify({ ...state, exportedAt: new Date().toISOString(), app: 'Lift Log' }, null, 2);
+  // The file records itself as the latest backup, so a phone that restores it knows when it was made.
+  const now = new Date().toISOString();
+  const data = JSON.stringify({ ...state, lastBackup: now, backupSnooze: null, exportedAt: now, app: 'Lift Log' }, null, 2);
   const filename = `liftlog-backup-${todayKey().split('-').map(x => x.padStart(2, '0')).join('-')}.json`;
   const summary = summarizeBackup(state).slice(0, 3).join(' · ');
   // Inside claude.ai the page can't download files itself; it asks claude.ai to save it.
   const dl = window.claude?.use ? await window.claude.use('downloads').catch(() => null) : null;
   if (dl) {
-    try { await dl.save({ filename, data }); backupDone(); toast(`Backup saved · ${summary}`, 3500); return; }
+    try { await dl.save({ filename, data }); backupDone(now); toast(`Backup saved · ${summary}`, 3500); return; }
     catch (e) { if (e?.code === 'declined') { toast('Backup not saved'); return; } }
   }
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   link.download = filename; document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  backupDone();
+  backupDone(now);
   toast(`Backup downloaded · ${summary}`, 3500);
 }
 
 /* Backup reminder: everything lives on this device, so nudge for a backup
    once a month (counting from the first workout if there has never been one). */
 const BACKUP_EVERY_DAYS = 30;
-function backupDone() {
-  state.lastBackup = new Date().toISOString(); state.backupSnooze = null; save();
+function backupDone(when = new Date().toISOString()) {
+  state.lastBackup = when; state.backupSnooze = null; save();
   if (tab === 'train') render();
   const el = $('#last-backup'); if (el) el.textContent = lastBackupText();
 }
@@ -398,6 +400,8 @@ async function importBackup(file) {
     confirmLabel: 'Restore',
   });
   if (!ok) return;
+  // Backups made before the file recorded its own date: the time it was exported is the last backup.
+  if (data.exportedAt && (!data.lastBackup || data.lastBackup < data.exportedAt)) data.lastBackup = data.exportedAt;
   try {
     localStorage.setItem(STORE_KEY + '.replaced', JSON.stringify(state)); // safety copy of what was here
     localStorage.setItem(STORE_KEY, JSON.stringify(data));
