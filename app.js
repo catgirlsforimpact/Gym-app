@@ -8,6 +8,15 @@ const BEFORE_UPDATE_KEY = 'liftlog.v1.before-update'; // raw data just before an
 
 function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
 
+// Keys for the month, half-year and year a date falls in: { month: '2026-12', half: '2026-H2', year: '2026' }.
+function periodKeys(d = new Date()) {
+  const y = d.getFullYear(), m = d.getMonth();
+  return { month: `${y}-${String(m + 1).padStart(2, '0')}`, half: `${y}-H${m < 6 ? 1 : 2}`, year: String(y) };
+}
+
+const copyBuiltinTemplates = () => (typeof BUILTIN_TEMPLATES === 'object' ? BUILTIN_TEMPLATES : [])
+  .map(t => ({ ...t, entries: t.entries.map(en => ({ ...en })) }));
+
 function defaultState() {
   return {
     unit: 'kg',
@@ -18,7 +27,9 @@ function defaultState() {
     active: null,   // in-progress workout
     notes: [],      // { id, date, text }
     plan: {},       // week planner: { 'y-m-d': { text, templateId } }
-    templates: [],  // { id, name, entries: [{ exerciseId, sets: n }] }
+    templates: copyBuiltinTemplates(),  // { id, name, entries: [{ exerciseId, sets: n }] }
+    builtinTemplatesAdded: true, // ready-made routines were added (once, so deleted ones stay deleted)
+    extraRoutinesRemoved: true, // the three extra ready-made routines were taken out (once)
     bodyweight: [], // { id, date, w }
     restSeconds: 90,
     autoRest: true, // start rest timer when a set's reps are entered
@@ -28,7 +39,16 @@ function defaultState() {
     motivation: false, // show motivational phrases (off until turned on in Settings)
     keepAwake: true, // keep the screen on while the app is open
     repRange: [8, 13], // app-wide rep range for progression suggestions
-    goals: { month: null, year: null }, // workout goals (counts)
+    goals: { month: null, half: null, year: null }, // workout goals (counts); half = Jan–Jun or Jul–Dec
+    goalLog: { month: {}, half: {}, year: {} }, // goal you had in each period, e.g. year['2026'] = 150
+    goalPrompts: { year: periodKeys().year, half: periodKeys().half }, // periods already asked about
+    statsRange: 'recent', // Progress stats time frame: 'recent', a year like '2025', or 'all'
+    trapsTagged: true, // built-in exercises that also work the traps list "Traps"
+    postureTagged: true, // built-in posture exercises list "Posture"
+    stretchingTagged: true, // built-in stretches list "Stretching"
+    mobilityTagged: true, // the built-in posture session is marked as a mobility session
+    lastBackup: null, // when a backup was last exported (ISO date)
+    backupSnooze: null, // backup reminder hidden until this date (ISO)
   };
 }
 
@@ -62,6 +82,9 @@ function load() {
     const def = defaultState();
     ['exercises', 'workouts', 'templates', 'notes', 'bodyweight'].forEach(k => { if (!Array.isArray(s[k])) s[k] = def[k]; });
     if (!s.plan || typeof s.plan !== 'object') s.plan = {};
+    if (!s.goals || typeof s.goals !== 'object') s.goals = def.goals;
+    if (!s.goalLog || typeof s.goalLog !== 'object') s.goalLog = def.goalLog;
+    ['month', 'half', 'year'].forEach(k => { if (!s.goalLog[k] || typeof s.goalLog[k] !== 'object') s.goalLog[k] = {}; });
     // Muscle groups: exercises now list several (e.g. Hamstrings + Glutes) and "Legs" is split up.
     if (s.exercises.some(ex => !Array.isArray(ex.groups))) {
       keepCopy(BEFORE_UPDATE_KEY, raw);
@@ -83,11 +106,46 @@ function load() {
         if (!ex.groups.length) ex.groups = [...def.groups];
       });
     }
+    // New groups were added later: tag the built-in exercises that belong to them.
+    // Each runs once, so if you later remove a tag from an exercise it stays removed.
+    const TAG_UPDATES = [
+      { flag: 'trapsTagged', group: 'Traps', ids: ['deadlift', 'face-pull', 'rear-delt-fly', 'reverse-pec-deck', 'cable-rear-delt-fly'] },
+      { flag: 'postureTagged', group: 'Posture', ids: ['face-pull', 'chest-supported-row', 'rear-delt-fly', 'dead-bug', 'pallof-press', 'glute-bridge', 'y-raise'] },
+      { flag: 'stretchingTagged', group: 'Stretching', ids: ['doorway-chest-stretch', 'hip-flexor-stretch', 'upper-trap-stretch', 'childs-pose-side-reach'] },
+    ];
+    TAG_UPDATES.forEach(({ flag, group, ids }) => {
+      if (saved[flag]) return;
+      const needs = ex => !ex.custom && ids.includes(ex.id) && !ex.groups.includes(group);
+      if (s.exercises.some(needs)) keepCopy(BEFORE_UPDATE_KEY, raw);
+      s.exercises.forEach(ex => { if (needs(ex)) ex.groups = [...ex.groups, group]; });
+      s[flag] = true;
+    });
+    // Ready-made routines: added to your templates once, after your own.
+    if (!saved.builtinTemplatesAdded) {
+      const haveT = new Set(s.templates.map(t => t.id));
+      s.templates.push(...copyBuiltinTemplates().filter(t => !haveT.has(t.id)));
+      s.builtinTemplatesAdded = true;
+    }
+    // Only the posture, core and back session stays built in: the other three ready-made
+    // routines (stretching A and B, daily posture) are removed once.
+    if (!saved.extraRoutinesRemoved) {
+      const gone = ['builtin-stretch-a', 'builtin-stretch-b', 'builtin-daily-posture'];
+      s.templates = s.templates.filter(t => !gone.includes(t.id));
+      s.extraRoutinesRemoved = true;
+    }
+    // Mobility sessions count as workouts but not toward sets per muscle. Mark the built-in
+    // posture session once; after that the setting is yours to change in the template.
+    if (!saved.mobilityTagged) {
+      s.templates.forEach(t => { if (t.id === 'builtin-posture-session') t.mobility = true; });
+      s.mobilityTagged = true;
+    }
     // Add any new built-in exercises shipped after first launch.
     const have = new Set(s.exercises.map(e => e.id));
     DEFAULT_EXERCISES.forEach(e => { if (!have.has(e.id)) s.exercises.push({ ...e, tips: [...e.tips], note: '', custom: false }); });
     // Built-in tips were rewritten: use the new ones, and keep any tips you wrote yourself
     // (anything that was never a built-in tip) after them.
+    // The old built-in tips (legacy-tips.js) are no longer loaded; if very old data turns up,
+    // its old tips are kept as your own instead of being dropped.
     if ((saved.tipsVersion || 1) < TIPS_VERSION) {
       const legacy = typeof LEGACY_TIPS === 'object' ? LEGACY_TIPS : {};
       s.exercises.forEach(ex => {
@@ -123,6 +181,7 @@ function recoverableCopy() {
 
 let state = load();
 function save() {
+  snapshotGoals();
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch (err) { toast('Could not save — storage unavailable'); }
 }
@@ -265,7 +324,7 @@ function summarizeBackup(d) {
   const lines = [
     n(d.workouts?.length || 0, 'workout', 'workouts'),
     n(d.templates?.length || 0, 'template', 'templates'),
-    goals.month || goals.year ? `Goals: ${[goals.month && `${goals.month} a month`, goals.year && `${goals.year} a year`].filter(Boolean).join(', ')}` : 'No goals set',
+    goals.month || goals.half || goals.year ? `Goals: ${[goals.month && `${goals.month} a month`, goals.half && `${goals.half} per 6 months`, goals.year && `${goals.year} a year`].filter(Boolean).join(', ')}` : 'No goals set',
     n(d.bodyweight?.length || 0, 'body weight entry', 'body weight entries'),
     n(d.notes?.length || 0, 'note', 'notes'),
     n(Object.keys(d.plan || {}).length, 'planned day', 'planned days'),
@@ -284,14 +343,48 @@ async function exportBackup() {
   // Inside claude.ai the page can't download files itself; it asks claude.ai to save it.
   const dl = window.claude?.use ? await window.claude.use('downloads').catch(() => null) : null;
   if (dl) {
-    try { await dl.save({ filename, data }); toast(`Backup saved · ${summary}`, 3500); return; }
+    try { await dl.save({ filename, data }); backupDone(); toast(`Backup saved · ${summary}`, 3500); return; }
     catch (e) { if (e?.code === 'declined') { toast('Backup not saved'); return; } }
   }
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   link.download = filename; document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  backupDone();
   toast(`Backup downloaded · ${summary}`, 3500);
+}
+
+/* Backup reminder: everything lives on this device, so nudge for a backup
+   once a month (counting from the first workout if there has never been one). */
+const BACKUP_EVERY_DAYS = 30;
+function backupDone() {
+  state.lastBackup = new Date().toISOString(); state.backupSnooze = null; save();
+  if (tab === 'train') render();
+  const el = $('#last-backup'); if (el) el.textContent = lastBackupText();
+}
+const daysSinceIso = iso => Math.floor((Date.now() - new Date(iso)) / DAY);
+function lastBackupText() {
+  if (!state.lastBackup) return 'No backup yet.';
+  const d = daysSinceIso(state.lastBackup);
+  return `Last backup: ${d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`}.`;
+}
+function backupDue() {
+  if (state.workouts.length < 3) return false;
+  if (state.backupSnooze && new Date(state.backupSnooze) > new Date()) return false;
+  return daysSinceIso(state.lastBackup || firstWorkoutTime()) >= BACKUP_EVERY_DAYS;
+}
+function backupCard() {
+  if (!backupDue()) return '';
+  return `<div class="card draft-card backup-card">
+    <div style="min-width:0">
+      <div class="title">Time for a backup</div>
+      <div class="sub">${esc(lastBackupText())} Your workouts are only saved on this device.</div>
+    </div>
+    <div class="row" style="gap:12px;flex-shrink:0">
+      <button class="link" data-act="backup-later">Later</button>
+      <button class="btn sm" data-act="export">Back up</button>
+    </div>
+  </div>`;
 }
 
 async function importBackup(file) {
@@ -409,12 +502,22 @@ const byDate = (a, b) => new Date(a.date) - new Date(b.date);
 
 // Sets per muscle in the last 7 days. The main muscle counts a full set,
 // helper muscles half a set (a common way to count weekly volume).
-function setsPerMuscle(days = 7) {
+// With a time frame (see statsRange), counts every set in it instead.
+// Mobility sessions (posture, stretching) count as workouts but not toward sets per muscle.
+// The template's setting decides, so changing it also updates past sessions of that template.
+// Older workouts didn't record their template, so they match by name.
+function isMobility(w) {
+  const t = w.templateId ? state.templates.find(x => x.id === w.templateId) : state.templates.find(x => x.name === w.title);
+  return t ? !!t.mobility : !!w.mobility;
+}
+
+function setsPerMuscle(days = 7, range = null) {
   const since = daysAgo(days), out = {};
-  state.workouts.filter(w => new Date(w.date) >= since).forEach(w => w.entries.forEach(en => {
+  state.workouts.filter(w => !isMobility(w) && (range ? inRange(w, range) : new Date(w.date) >= since)).forEach(w => w.entries.forEach(en => {
     const ex = exById(en.exerciseId); if (!ex) return;
     const n = en.sets.length;
-    exGroups(ex).forEach((g, i) => { out[g] = (out[g] || 0) + (i === 0 ? n : n / 2); });
+    // Only real muscles count; tags like "Posture" are filters, not muscles.
+    exGroups(ex).filter(g => !NON_MUSCLE_GROUPS.includes(g)).forEach((g, i) => { out[g] = (out[g] || 0) + (i === 0 ? n : n / 2); });
   }));
   return out;
 }
@@ -440,12 +543,12 @@ function personalRecords() {
   return prs.sort((a, b) => new Date(b.date) - new Date(a.date));
 }
 
-// Biggest strength gains over the last 8 weeks: first session vs your best session since
-// (estimated 1-rep max, weighted lifts). Using the best avoids a light day hiding progress.
-function mostImproved(limit = 3) {
+// Biggest strength gains over the last 8 weeks (or a chosen time frame): first session vs your
+// best session since (estimated 1-rep max, weighted lifts). Using the best avoids a light day hiding progress.
+function mostImproved(limit = 3, range = null) {
   const since = daysAgo(56);
   return state.exercises.map(ex => {
-    const h = exerciseHistory(ex.id).filter(x => new Date(x.date) >= since && x.best1rm > 0);
+    const h = exerciseHistory(ex.id).filter(x => (range ? inRange(x, range) : new Date(x.date) >= since) && x.best1rm > 0);
     if (h.length < 2) return null;
     const first = h[0].best1rm, top = Math.max(...h.slice(1).map(x => x.best1rm));
     const pct = (top - first) / first * 100;
@@ -468,6 +571,55 @@ function consistency() {
     avgMin: durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length / 60e3) : null,
     daysSince: lastDay ? Math.round((today - lastDay) / DAY) : null,
   };
+}
+
+/* ---------- Stats time frame ---------- */
+// The Progress tab shows 'recent' stats (this week, last 8 weeks…) by default,
+// or every stat for one calendar year, or for all time.
+const bigNum = v => v >= 10000 ? fmt(v / 1000) + 'k' : fmt(v);
+const firstWorkoutTime = () => state.workouts.length ? Math.min(...state.workouts.map(w => +new Date(w.date))) : Date.now();
+function statsYears() {
+  const ys = new Set(state.workouts.map(w => new Date(w.date).getFullYear()));
+  ys.add(new Date().getFullYear());
+  return [...ys].sort((a, b) => b - a);
+}
+// null = recent; otherwise { key, from, to, title, label }
+function statsRange() {
+  const key = String(state.statsRange || 'recent');
+  if (key === 'all') {
+    const from = new Date(firstWorkoutTime()); from.setHours(0, 0, 0, 0);
+    return { key, from, to: new Date(8.64e15), title: 'All time', label: 'in total' };
+  }
+  const y = Number(key);
+  if (/^\d{4}$/.test(key) && statsYears().includes(y)) return { key, year: y, from: new Date(y, 0, 1), to: new Date(y + 1, 0, 1), title: key, label: `in ${y}` };
+  return null;
+}
+const inRange = (item, r) => { const d = new Date(item.date); return d >= r.from && d < r.to; };
+// Weeks the time frame covers so far, counted from your first workout (for per-week averages).
+function rangeWeeks(r) {
+  const start = Math.max(+r.from, new Date(firstWorkoutTime()).setHours(0, 0, 0, 0));
+  const end = Math.min(+r.to, Date.now());
+  return Math.max(1, (end - start) / (7 * DAY));
+}
+// Longest run of weeks in a row with at least one workout.
+function bestStreak(ws) {
+  const weeks = [...new Set(ws.map(w => +weekStart(w.date)))].sort((a, b) => a - b);
+  let best = 0, run = 0;
+  weeks.forEach((t, i) => { run = i && Math.round((t - weeks[i - 1]) / (7 * DAY)) === 1 ? run + 1 : 1; best = Math.max(best, run); });
+  return best;
+}
+// Chart buckets: the 12 months of a year; for all time, months (or years after two years).
+function rangeBuckets(r) {
+  const now = new Date(), out = [];
+  const month = (y, m) => ({ from: new Date(y, m, 1), to: new Date(y, m + 1, 1), label: new Date(y, m, 1).toLocaleDateString(undefined, { month: 'short' }) });
+  if (r.year) { for (let m = 0; m < 12; m++) out.push(month(r.year, m)); return { buckets: out, per: 'month' }; }
+  const months = (now.getFullYear() - r.from.getFullYear()) * 12 + now.getMonth() - r.from.getMonth() + 1;
+  if (months > 24) {
+    for (let y = r.from.getFullYear(); y <= now.getFullYear(); y++) out.push({ from: new Date(y, 0, 1), to: new Date(y + 1, 0, 1), label: String(y) });
+    return { buckets: out, per: 'year' };
+  }
+  for (let i = 0; i < months; i++) out.push(month(r.from.getFullYear(), r.from.getMonth() + i));
+  return { buckets: out, per: 'month' };
 }
 
 /* ---------- Navigation ---------- */
@@ -506,6 +658,7 @@ views.train = () => {
       <button class="btn block" data-act="start">Start workout</button>
       <div class="count-line">${c.month}${goalValue('month') ? ` of ${goalValue('month')}` : ''} workout${(goalValue('month') || c.month) === 1 ? '' : 's'} this month · ${c.year}${goalValue('year') ? ` of ${goalValue('year')}` : ''} this year</div>
       ${state.workouts.length ? `<button class="btn ghost block" style="margin-top:10px" data-act="repeat">Repeat last workout</button>` : ''}
+      ${backupCard()}
       ${draftUnsaved() ? (d => `<div class="card draft-card">
         <div style="min-width:0">
           <div class="title">Unfinished template</div>
@@ -580,7 +733,7 @@ function weightStep(ex) {
   // small isolation moves (curls, flyes, raises, kickbacks) go up 1 kg; everything else 2.5 kg
   const lib = libraryEntry(ex);
   if (lib?.step) return lib.step;
-  const g = exGroups(ex);
+  const g = exGroups(ex).filter(x => !NON_MUSCLE_GROUPS.includes(x));
   return g.length === 1 && ['Biceps', 'Triceps', 'Shoulders', 'Core'].includes(g[0]) ? 1 : 2.5;
 }
 const isTimed = ex => !!libraryEntry(ex)?.time;
@@ -621,15 +774,56 @@ function previousNotes(a, limit = 3) {
     .slice(0, limit);
 }
 
-function entryBlock(en, i, n = 1) {
-  const ex = exById(en.exerciseId) || { name: 'Unknown exercise' };
+/* ---------- Following set 1 ----------
+   If set 1 doesn't follow the suggestion (different weight, or different reps), the suggestion
+   is dropped for that exercise: the later sets' hints show what you did in set 1 instead.
+   Changing set 1's weight also copies it into later sets you haven't done or typed in yet,
+   so pre-filled weights never need erasing. */
+const hasValue = v => String(v ?? '').trim() !== '';
+function offPlan(en) {
+  const sg = suggestNext(en.exerciseId), first = en.sets[0];
+  if (!sg || !first) return false;
+  const offW = sg.w > 0 && first.wTyped && num(first.w) !== sg.w;
+  const offR = hasValue(first.r) && num(first.r) !== sg.r;
+  return offW || offR;
+}
+function entryHints(en) {
   const hist = exerciseHistory(en.exerciseId);
   const last = hist[hist.length - 1];
+  const sg = offPlan(en) ? null : suggestNext(en.exerciseId);
+  const first = en.sets[0];
+  // hints: the suggested target, else what you did in set 1, else last session's matching set
+  const lastW = j => last?.sets[j] ? num(last.sets[j].w) : (last?.topW ?? 0);
+  const lastR = j => last?.sets[j] ? num(last.sets[j].r) : (last?.topR ?? 0);
+  const hintW = j => sg ? (sg.w || 0) : (j > 0 && hasValue(first?.w) ? num(first.w) : lastW(j));
+  const hintR = j => sg ? sg.r : (j > 0 && hasValue(first?.r) ? num(first.r) : lastR(j));
+  return { last, sg, hintW, hintR };
+}
+// Called while you type in set 1: update later sets and hints in place (no re-render, so typing isn't interrupted).
+function followFirstSet(i) {
+  const en = state.active?.entries[i]; if (!en) return;
+  const first = en.sets[0];
+  if (first?.wTyped) en.sets.forEach((s, j) => {
+    if (j === 0 || s.wTyped || hasValue(s.r)) return;
+    s.w = first.w;
+    const box = document.querySelector(`[data-set="${i}:${j}:w"]`); if (box) box.value = s.w;
+  });
+  const { sg, hintW, hintR } = entryHints(en);
+  en.sets.forEach((s, j) => {
+    const w = document.querySelector(`[data-set="${i}:${j}:w"]`), r = document.querySelector(`[data-set="${i}:${j}:r"]`);
+    if (w) w.placeholder = fmt(hintW(j));
+    if (r) r.placeholder = hintR(j);
+  });
+  const box = document.querySelector(`[data-suggest="${i}"]`); if (box) box.hidden = !sg;
+}
+
+function entryBlock(en, i, n = 1) {
+  const ex = exById(en.exerciseId) || { name: 'Unknown exercise' };
+  const { last, hintW, hintR } = entryHints(en);
   const sg = suggestNext(en.exerciseId);
-  // hints: the suggested target, falling back to last session's matching set
-  const hintW = j => sg ? (sg.w || 0) : (last?.sets[j] ? num(last.sets[j].w) : (last?.topW ?? 0));
-  const hintR = j => sg ? sg.r : (last?.sets[j] ? num(last.sets[j].r) : (last?.topR ?? 0));
+  const dropped = offPlan(en);
   const weightsMissing = sg && sg.w > 0 && (en.sets.length < sg.count || en.sets.some(x => String(x.w) !== String(sg.w)));
+  const timed = isTimed(ex); // holds and stretches: seconds only, no weight
   return `
     <div class="card entry" data-entry="${i}">
       <div class="entry-head">
@@ -644,21 +838,21 @@ function entryBlock(en, i, n = 1) {
           <button class="link" data-act="remove-entry" data-i="${i}">Remove</button>
         </div>
       </div>
-      <div class="sets-grid">
-        <span class="h">Set</span><span class="h" style="text-align:center">${state.unit}</span><span class="h" style="text-align:center">Reps</span><span></span>
+      <div class="sets-grid ${timed ? 'timed' : ''}">
+        <span class="h">Set</span>${timed ? '' : `<span class="h" style="text-align:center">${state.unit}</span>`}<span class="h" style="text-align:center">${timed ? 'Seconds' : 'Reps'}</span><span></span>
         ${en.sets.map((s, j) => `
           <span class="n">${j + 1}</span>
-          <input inputmode="decimal" data-set="${i}:${j}:w" value="${esc(s.w)}" placeholder="${fmt(hintW(j))}" aria-label="Weight set ${j + 1}" />
-          <input inputmode="numeric" data-set="${i}:${j}:r" value="${esc(s.r)}" placeholder="${hintR(j)}" aria-label="Reps set ${j + 1}" />
+          ${timed ? '' : `<input inputmode="decimal" data-set="${i}:${j}:w" value="${esc(s.w)}" placeholder="${fmt(hintW(j))}" aria-label="Weight set ${j + 1}" />`}
+          <input inputmode="numeric" data-set="${i}:${j}:r" value="${esc(s.r)}" placeholder="${hintR(j)}" aria-label="${timed ? 'Seconds' : 'Reps'} set ${j + 1}" />
           <button class="x" data-act="remove-set" data-i="${i}" data-j="${j}" aria-label="Remove set">×</button>
         `).join('')}
       </div>
-      ${sg ? `<div class="suggest">
+      ${sg ? `<div class="suggest" data-suggest="${i}" ${dropped ? 'hidden' : ''}>
         <div class="suggest-text"><span class="suggest-label">Suggested</span> ${esc(suggestText(sg))}${sg.count > 1 ? ` · ${sg.count} sets` : ''} <span class="suggest-tag ${sg.kind}">${esc(sg.label)}</span></div>
         ${weightsMissing ? `<button class="link" data-act="apply-suggest" data-i="${i}">Use</button>` : ''}
       </div>` : ''}
       <div class="row between" style="margin-top:10px">
-        <span class="prev">${last ? `Last (${relDay(last.date)}): ${last.sets.map(s => `${fmt(num(s.w))}×${num(s.r)}`).join(', ')}` : 'First time, have fun'}</span>
+        <span class="prev">${last ? `Last (${relDay(last.date)}): ${last.sets.map(s => timed ? `${num(s.r)} s` : `${fmt(num(s.w))}×${num(s.r)}`).join(', ')}` : 'First time, have fun'}</span>
         <button class="btn ghost sm" data-act="add-set" data-i="${i}">+ Set</button>
       </div>
     </div>`;
@@ -863,7 +1057,7 @@ function draftUnsaved() {
   const d = state.templateDraft;
   if (!d) return false;
   const saved = state.templates.find(t => t.id === d.id);
-  if (saved) return JSON.stringify([saved.name, saved.entries]) !== JSON.stringify([d.name, d.entries]);
+  if (saved) return JSON.stringify([saved.name, saved.entries, !!saved.mobility]) !== JSON.stringify([d.name, d.entries, !!d.mobility]);
   return !!(d.name?.trim() || d.entries?.length);
 }
 
@@ -881,7 +1075,9 @@ function startFromTemplate(t) {
       sets: Array.from({ length: Math.max(1, en.sets) }, (_, i) => ({ w: prev[i]?.w ?? prev[prev.length - 1]?.w ?? '', r: '' })),
     };
   }));
-  state.active.title = t.name; state.active.templateId = t.id; save(); render();
+  state.active.title = t.name; state.active.templateId = t.id;
+  if (t.mobility) state.active.mobility = true; // kept with the workout in case the template is deleted
+  save(); render();
 }
 
 function templateFromWorkout(w) {
@@ -916,12 +1112,17 @@ function editTemplate(draft, { keepScroll = false, moved = -1 } = {}) {
         <button class="x" data-act="t-remove" data-i="${i}" aria-label="Remove">×</button>
       </div>`).join('')}</div>` : `<div class="muted small">No exercises yet.</div>`}
     <button class="btn ghost block" style="margin-top:14px" data-act="t-add">+ Add exercise</button>
+    <label class="row small t-mobility">
+      <input type="checkbox" id="t-mobility" ${draft.mobility ? 'checked' : ''} />
+      <span>Mobility session<span class="muted">Counts as a workout, but not toward sets per muscle. No automatic rest timer.</span></span>
+    </label>
     <button class="btn block" style="margin-top:10px" data-act="t-save">Save template</button>
     ${!isNew ? `<button class="btn danger block" style="margin-top:6px" data-act="t-delete">Delete template</button>` : ''}
   `, sheet => {
     sheetKind = 'template';
     sheet.scrollTop = scroll;
     $('#t-name', sheet).addEventListener('input', e => { templateDraft.name = e.target.value; state.templateDraft = templateDraft; save(); });
+    $('#t-mobility', sheet).addEventListener('change', e => { templateDraft.mobility = e.target.checked; state.templateDraft = templateDraft; save(); });
   });
 }
 
@@ -997,51 +1198,204 @@ function goalRow(label, done, goal, left, unit) {
   </div>`;
 }
 
+/* Periods: a month ('2026-12'), a half-year ('2026-H2' = Jul–Dec) or a year ('2026'). */
+function periodRange(kind, key) {
+  if (kind === 'year') { const y = +key; return [new Date(y, 0, 1), new Date(y + 1, 0, 1)]; }
+  if (kind === 'half') { const [y, h] = key.split('-H').map(Number); return [new Date(y, h === 1 ? 0 : 6, 1), new Date(y, h === 1 ? 6 : 12, 1)]; }
+  const [y, m] = key.split('-').map(Number); return [new Date(y, m - 1, 1), new Date(y, m, 1)];
+}
+const monthShort = d => d.toLocaleDateString(undefined, { month: 'short' });
+function periodLabel(kind, key) {
+  const [start, end] = periodRange(kind, key);
+  if (kind === 'year') return key;
+  if (kind === 'half') return `${monthShort(start)}–${monthShort(new Date(end - 864e5))}`;
+  return start.toLocaleDateString(undefined, { month: 'long' });
+}
+function countIn(kind, key) {
+  const [start, end] = periodRange(kind, key);
+  return state.workouts.filter(w => { const d = new Date(w.date); return d >= start && d < end; }).length;
+}
+// Remember the goal for the current month, half-year and year, so history shows what you aimed for.
+function snapshotGoals() {
+  if (!state?.goalLog) return;
+  const k = periodKeys();
+  if (!state.goalLogSince) state.goalLogSince = k.month; // history of goals starts here
+  ['month', 'half', 'year'].forEach(kind => {
+    const log = state.goalLog[kind] || (state.goalLog[kind] = {});
+    const v = goalValue(kind);
+    if (v) log[k[kind]] = v; else delete log[k[kind]];
+  });
+}
+const weeksPace = (n, days) => Math.round(n / Math.max(days / 7, 1) * 10) / 10;
+
 function goalsSection() {
   const now = new Date();
   const c = workoutCounts(now);
-  const gm = goalValue('month'), gy = goalValue('year');
-  if (!gm && !gy) {
+  const k = periodKeys(now);
+  const gm = goalValue('month'), gh = goalValue('half'), gy = goalValue('year');
+  const historyBtn = state.workouts.length || Object.values(state.goalLog || {}).some(l => Object.keys(l).length)
+    ? `<button class="link" data-act="goal-history">History</button>` : '';
+  if (!gm && !gh && !gy) {
     return `<div class="card goals-empty">
       <div style="font-weight:600">Set a workout goal</div>
-      <div class="small muted" style="margin:4px 0 12px">Pick how many workouts you want this month and this year, and track how close you are.</div>
-      <button class="btn sm" data-act="edit-goals">Set goals</button>
+      <div class="small muted" style="margin:4px 0 12px">Pick how many workouts you want this month, these 6 months and this year, and track how close you are.</div>
+      <div class="row between"><button class="btn sm" data-act="edit-goals">Set goals</button>${historyBtn}</div>
     </div>`;
   }
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysLeftM = daysInMonth - now.getDate() + 1;
-  const startY = new Date(now.getFullYear(), 0, 1), endY = new Date(now.getFullYear() + 1, 0, 1);
-  const daysInYear = Math.round((endY - startY) / 864e5);
-  const dayOfYear = Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - startY) / 864e5) + 1;
-  const weeksLeftY = Math.max(1, Math.ceil((daysInYear - dayOfYear + 1) / 7));
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysLeft = kind => Math.round((periodRange(kind, k[kind])[1] - today) / 864e5);
+  const weeksLeft = kind => Math.max(1, Math.ceil(daysLeft(kind) / 7));
   return `<div class="card goals">
     <div class="row between" style="margin-bottom:4px">
       <span class="small muted">Goals</span>
-      <button class="link" data-act="edit-goals">Edit</button>
+      <span class="goal-links">${historyBtn}<button class="link" data-act="edit-goals">Edit</button></span>
     </div>
-    ${gm ? goalRow(now.toLocaleDateString(undefined, { month: 'long' }), c.month, gm, { n: daysLeftM, days: daysLeftM }, 'day') : ''}
-    ${gy ? goalRow(String(now.getFullYear()), c.year, gy, { n: weeksLeftY, days: daysInYear - dayOfYear + 1 }, 'week') : ''}
+    ${gm ? goalRow(periodLabel('month', k.month), c.month, gm, { n: daysLeft('month'), days: daysLeft('month') }, 'day') : ''}
+    ${gh ? goalRow(periodLabel('half', k.half), countIn('half', k.half), gh, { n: weeksLeft('half'), days: daysLeft('half') }, 'week') : ''}
+    ${gy ? goalRow(k.year, c.year, gy, { n: weeksLeft('year'), days: daysLeft('year') }, 'week') : ''}
   </div>`;
 }
 
+function goalHint(m, h, y) {
+  const mv = parseInt(m?.value, 10), hv = parseInt(h?.value, 10), yv = parseInt(y?.value, 10);
+  const parts = [];
+  if (mv > 0) parts.push(`${mv} a month is about ${Math.round(mv * 12 / 52 * 10) / 10} a week`);
+  if (hv > 0) parts.push(`${hv} in 6 months is about ${Math.round(hv / 26 * 10) / 10} a week`);
+  if (yv > 0) parts.push(`${yv} a year is about ${Math.round(yv / 52 * 10) / 10} a week`);
+  return parts.length ? parts.join('. ') + '.' : '';
+}
+
 function editGoals() {
+  const k = periodKeys();
   openSheet(`
     <h2>Workout goals</h2>
     <p class="small muted" style="margin:6px 0 0">How many workouts do you want to do? Leave a box empty for no goal.</p>
     <div class="goal-inputs">
       <label class="goal-input"><span>Per month</span><input id="goal-month" inputmode="numeric" placeholder="e.g. 12" value="${goalValue('month') ?? ''}" /></label>
+      <label class="goal-input"><span>${esc(periodLabel('half', k.half))}</span><input id="goal-half" inputmode="numeric" placeholder="e.g. 75" value="${goalValue('half') ?? ''}" /></label>
       <label class="goal-input"><span>Per year</span><input id="goal-year" inputmode="numeric" placeholder="e.g. 150" value="${goalValue('year') ?? ''}" /></label>
     </div>
     <div class="small muted" id="goal-hint" style="margin-top:8px"></div>
     <button class="btn block" style="margin-top:18px" data-act="save-goals">Save</button>
   `, sheet => {
-    const m = $('#goal-month', sheet), y = $('#goal-year', sheet), hint = $('#goal-hint', sheet);
-    const update = () => {
-      const mv = parseInt(m.value, 10), yv = parseInt(y.value, 10);
-      hint.textContent = mv > 0 ? `${mv} a month is about ${Math.round(mv * 12 / 52 * 10) / 10} a week${!(yv > 0) ? `, or ${mv * 12} a year` : ''}.` : yv > 0 ? `${yv} a year is about ${Math.round(yv / 52 * 10) / 10} a week.` : '';
-    };
-    m.addEventListener('input', update); y.addEventListener('input', update); update();
-    [m, y].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') $('[data-act="save-goals"]', sheet).click(); }));
+    const m = $('#goal-month', sheet), h = $('#goal-half', sheet), y = $('#goal-year', sheet), hint = $('#goal-hint', sheet);
+    const update = () => { hint.textContent = goalHint(m, h, y); };
+    [m, h, y].forEach(i => {
+      i.addEventListener('input', update);
+      i.addEventListener('keydown', e => { if (e.key === 'Enter') $('[data-act="save-goals"]', sheet).click(); });
+    });
+    update();
+  });
+}
+
+// Every year, half-year and month you've trained in or had a goal for, newest first.
+function goalHistory() {
+  const now = new Date(), k = periodKeys(now);
+  const log = state.goalLog || {};
+  const years = new Set([k.year]);
+  state.workouts.forEach(w => years.add(String(new Date(w.date).getFullYear())));
+  ['month', 'half', 'year'].forEach(kind => Object.keys(log[kind] || {}).forEach(key => years.add(key.slice(0, 4))));
+  const row = (kind, key, cls = '') => {
+    const done = countIn(kind, key), goal = log[kind]?.[key];
+    const current = key === k[kind];
+    let status = '';
+    if (goal) status = done >= goal ? '<span class="goal-ok">Reached</span>' : current ? `${goal - done} to go` : `${goal - done} short`;
+    else if (current) status = 'So far';
+    return `<div class="hist-row ${cls}">
+      <span class="hist-name">${esc(periodLabel(kind, key))}${current ? ' <span class="muted small">(now)</span>' : ''}</span>
+      <span class="hist-count"><b>${done}</b>${goal ? ` / ${goal}` : ''}</span>
+      <span class="hist-status small muted">${status}</span>
+    </div>`;
+  };
+  const cards = [...years].filter(y => y <= k.year).sort().reverse().map(y => {
+    const halves = ['H2', 'H1'].map(h => `${y}-${h}`).filter(key => periodRange('half', key)[0] <= now);
+    const months = Array.from({ length: 12 }, (_, i) => `${y}-${String(12 - i).padStart(2, '0')}`)
+      .filter(key => periodRange('month', key)[0] <= now && (countIn('month', key) || log.month?.[key] || key === k.month));
+    return `<div class="card hist-year">
+      ${row('year', y, 'hist-top')}
+      ${halves.map(key => row('half', key)).join('')}
+      ${months.length ? `<div class="hist-label">Months</div>${months.map(key => row('month', key)).join('')}` : ''}
+    </div>`;
+  }).join('');
+  const firstLogged = state.goalLogSince;
+  const since = firstLogged ? periodRange('month', firstLogged)[0].toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : null;
+  openSheet(`
+    <h2>Goal history</h2>
+    <p class="small muted" style="margin:6px 0 14px">Workouts in each period, with the goal you had then.${since ? ` Goals are remembered from ${esc(since)} on; earlier periods show the count only.` : ''}</p>
+    ${cards}
+  `);
+}
+
+/* ---------- New-year and mid-year goal prompts ----------
+   The first time you open the app in a new year, it shows last year's result and asks for
+   new goals. On the first open from July on, it asks for a goal for the second 6 months.
+   Each prompt shows once; "Not now" keeps your current goals. */
+// kinds: one pool name, or several to draw from together (e.g. ['midYear', 'midYearReached'])
+const pickGoalPhrase = (kinds, year) => {
+  const P = typeof GOAL_PHRASES === 'object' ? GOAL_PHRASES : {};
+  const pool = [].concat(kinds).flatMap(k => P[k] || []);
+  return pool.length ? pool[Math.floor(Math.random() * pool.length)].replace(/\{year\}/g, year) : '';
+};
+function maybeGoalPrompt() {
+  if (state.active || !$('#sheet').hidden) return; // never interrupt a workout or an open sheet
+  const k = periodKeys();
+  const gp = state.goalPrompts || (state.goalPrompts = {});
+  if (gp.year !== k.year) {
+    gp.year = k.year; gp.half = k.half; save();
+    newYearPrompt(k);
+  } else if (gp.half !== k.half) {
+    gp.half = k.half; save();
+    midYearPrompt(k);
+  }
+}
+function promptSheet({ title, phrase, recap, inputs, hint }) {
+  openSheet(`
+    <h2>${esc(title)}</h2>
+    ${phrase ? `<p class="goal-phrase">${esc(phrase)}</p>` : ''}
+    <div class="goal-recap">${recap}</div>
+    <div class="goal-inputs">${inputs}</div>
+    <div class="small muted" id="goal-hint" style="margin-top:8px">${esc(hint || '')}</div>
+    <button class="btn block" style="margin-top:18px" data-act="save-prompt-goals">Save goals</button>
+    <button class="btn ghost block" style="margin-top:8px" data-act="close-sheet">Not now</button>
+  `, sheet => {
+    const h = $('#prompt-half', sheet), y = $('#prompt-year', sheet), hintEl = $('#goal-hint', sheet);
+    [h, y].filter(Boolean).forEach(i => {
+      i.addEventListener('input', () => { hintEl.textContent = goalHint(null, h, y); });
+      i.addEventListener('keydown', e => { if (e.key === 'Enter') $('[data-act="save-prompt-goals"]', sheet).click(); });
+    });
+  });
+}
+function newYearPrompt(k) {
+  const last = String(+k.year - 1);
+  const done = countIn('year', last), goal = state.goalLog?.year?.[last];
+  const recap = done || goal
+    ? `In ${last} you did <b>${done}</b> workout${done === 1 ? '' : 's'}${goal ? ` with a goal of ${goal}${done >= goal ? ', and you reached it' : ''}` : ''}.`
+    : `A fresh year to start counting.`;
+  const gy = goalValue('year');
+  promptSheet({
+    title: `Hello, ${k.year}`,
+    phrase: pickGoalPhrase('newYear', k.year),
+    recap,
+    inputs: `
+      <label class="goal-input"><span>Goal for ${k.year}</span><input id="prompt-year" inputmode="numeric" placeholder="e.g. 150" value="${gy ?? ''}" /></label>
+      <label class="goal-input"><span>${esc(periodLabel('half', k.half))}</span><input id="prompt-half" inputmode="numeric" placeholder="${gy ? Math.round(gy / 2) : 'e.g. 75'}" value="" /></label>`,
+    hint: gy ? `Last year's goal is filled in. Change it or keep it.` : '',
+  });
+}
+function midYearPrompt(k) {
+  const first = `${k.year}-H1`;
+  const done = countIn('half', first), goal = state.goalLog?.half?.[first];
+  const gy = goalValue('year'), yearDone = countIn('year', k.year);
+  const left = gy ? Math.max(0, gy - yearDone) : null;
+  const recap = `${periodLabel('half', first)}: <b>${done}</b> workout${done === 1 ? '' : 's'}${goal ? ` with a goal of ${goal}${done >= goal ? ', and you reached it' : ''}` : ''}.`
+    + (gy ? `<br>${left ? `${left} more to reach your ${k.year} goal of ${gy}.` : `You've already reached your ${k.year} goal of ${gy}.`}` : '');
+  promptSheet({
+    title: `Halfway through ${k.year}`,
+    // with a first-half goal, the phrase also depends on whether you reached it
+    phrase: pickGoalPhrase(['midYear', ...(goal ? [done >= goal ? 'midYearReached' : 'midYearMissed'] : [])], k.year),
+    recap,
+    inputs: `<label class="goal-input"><span>Goal for ${esc(periodLabel('half', k.half))}</span><input id="prompt-half" inputmode="numeric" placeholder="e.g. 75" value="${left || goalValue('half') || ''}" /></label>`,
+    hint: left ? `Filled in with what's left of your yearly goal.` : '',
   });
 }
 
@@ -1208,9 +1562,12 @@ afterRender.exercises = () => {
 /* ---------- Progress ---------- */
 let progressEx = null;
 let progressChart = 'workouts'; // weekly chart: workouts | sets | volume
+const HISTORY_SHOWN = 10; // History lists the latest ones; the rest are behind "Show all"
+let historyAll = false;
 
-function muscleSection() {
-  const sets = setsPerMuscle(7);
+function muscleSection(r = null) {
+  const sets = setsPerMuscle(7, r);
+  if (r) { const wk = rangeWeeks(r); Object.keys(sets).forEach(g => { sets[g] /= wk; }); }
   const groups = allGroups().filter(g => sets[g] > 0).sort((a, b) => sets[b] - sets[a]);
   const lower = ['Glutes', 'Quads', 'Hamstrings', 'Calves', 'Adductors'];
   const rows = groups.map(g => {
@@ -1223,22 +1580,23 @@ function muscleSection() {
       <span class="mval">${fmt(v)}</span>
     </div>`;
   }).join('');
-  return `<div class="label">Sets per muscle · last 7 days</div>
+  return `<div class="label">Sets per muscle · ${r ? `weekly average, ${esc(r.title.toLowerCase())}` : 'last 7 days'}</div>
     <div class="card">
-      ${rows || '<div class="muted small">No sets in the last 7 days yet.</div>'}
-      <div class="small muted" style="margin-top:10px">A full bar is 20 sets. Around 10–20 sets a week per muscle is a common target for growth. The main muscle of an exercise counts a full set, helper muscles half.</div>
+      ${rows || `<div class="muted small">${r ? (r.year ? `No sets in ${r.year} yet.` : 'No sets yet.') : 'No sets in the last 7 days yet.'}</div>`}
+      <div class="small muted" style="margin-top:10px">A full bar is 20 sets${r ? ' a week' : ''}. Around 10–20 sets a week per muscle is a common target for growth. The main muscle of an exercise counts a full set, helper muscles half.${state.templates.some(t => t.mobility) ? ' Mobility sessions are left out.' : ''}</div>
     </div>`;
 }
 
-function prSection() {
-  const prs = personalRecords();
-  const month = prs.filter(p => new Date(p.date) >= daysAgo(30)).length;
+function prSection(r = null) {
+  const all = personalRecords();
+  const prs = r ? all.filter(p => inRange(p, r)) : all;
+  const count = r ? prs.length : prs.filter(p => new Date(p.date) >= daysAgo(30)).length;
   const recent = prs.slice(0, 5);
   return `<div class="label">Personal records</div>
     <div class="card">
       <div class="row between" style="margin-bottom:${recent.length ? 6 : 0}px">
-        <span><b class="pr-count">${month}</b> <span class="muted small">in the last 30 days</span></span>
-        <span class="muted small">${prs.length} in total</span>
+        <span><b class="pr-count">${count}</b> <span class="muted small">${r ? esc(r.label) : 'in the last 30 days'}</span></span>
+        ${r && !r.year ? '' : `<span class="muted small">${all.length} in total</span>`}
       </div>
       ${recent.length ? `<div class="list">${recent.map(p => `
         <button class="list-item" data-act="show-ex" data-id="${esc(p.exerciseId)}">
@@ -1250,10 +1608,10 @@ function prSection() {
     </div>`;
 }
 
-function improvedSection() {
-  const top = mostImproved(3);
+function improvedSection(r = null) {
+  const top = mostImproved(3, r);
   if (!top.length) return '';
-  return `<div class="label">Most improved · last 8 weeks</div>
+  return `<div class="label">Most improved · ${r ? esc(r.title.toLowerCase()) : 'last 8 weeks'}</div>
     <div class="card"><div class="list">${top.map(t => `
       <button class="list-item" data-act="show-ex" data-id="${esc(t.ex.id)}">
         <div style="min-width:0"><div class="title">${esc(t.ex.name)}</div>
@@ -1262,9 +1620,62 @@ function improvedSection() {
       </button>`).join('')}</div></div>`;
 }
 
+function rangeSeg(r) {
+  const cur = r ? r.key : 'recent';
+  const opts = [['recent', 'Recent'], ...statsYears().map(y => [String(y), String(y)]), ['all', 'All time']];
+  return `<div class="label">Stats for</div>
+    <div class="seg range-seg">${opts.map(([k, l]) => `<button class="${cur === k ? 'active' : ''}" data-act="stats-range" data-v="${k}">${l}</button>`).join('')}</div>`;
+}
+
+// Totals and a month-by-month chart for one year or all time.
+function rangeTop(r) {
+  const ws = state.workouts.filter(w => inRange(w, r));
+  const durations = ws.map(w => w.duration).filter(d => d > 60e3 && d < 5 * 3600e3);
+  const totalMin = durations.reduce((a, b) => a + b, 0) / 60e3;
+  const setsOf = w => w.entries.reduce((a, en) => a + en.sets.length, 0);
+  const sets = ws.reduce((t, w) => t + setsOf(w), 0);
+  const vol = Math.round(ws.reduce((t, w) => t + workoutVolume(w), 0));
+  const prs = personalRecords().filter(p => inRange(p, r)).length;
+  const perWeek = Math.round(ws.length / rangeWeeks(r) * 10) / 10;
+  const timeV = totalMin >= 60 ? `${fmt(totalMin / 60)}<small> h</small>` : `${Math.round(totalMin)}<small> min</small>`;
+
+  const { buckets, per } = rangeBuckets(r);
+  const metric = { workouts: { f: () => 1, unit: 'workouts', show: v => v }, sets: { f: setsOf, unit: 'sets', show: v => v }, volume: { f: workoutVolume, unit: state.unit, show: bigNum } }[progressChart]
+    || { f: () => 1, unit: 'workouts', show: v => v };
+  const bars = buckets.map(b => ({ label: b.label, v: Math.round(ws.filter(w => inRange(w, b)).reduce((t, w) => t + metric.f(w), 0)) }));
+  const first = firstWorkoutTime(), now = Date.now();
+  const active = bars.filter((b, i) => +buckets[i].to > first && +buckets[i].from <= now);
+  const avg = active.length ? active.reduce((t, b) => t + b.v, 0) / active.length : 0;
+
+  return `<div class="stats">
+      <div class="stat"><div class="v">${ws.length}</div><div class="k">Workouts</div></div>
+      <div class="stat"><div class="v">${fmt(perWeek)}</div><div class="k">Per week</div></div>
+      <div class="stat"><div class="v">${durations.length ? Math.round(totalMin / durations.length) + '<small> min</small>' : '–'}</div><div class="k">Average workout</div></div>
+      <div class="stat"><div class="v">${durations.length ? timeV : '–'}</div><div class="k">Time training</div></div>
+      <div class="stat"><div class="v">${sets}</div><div class="k">Sets</div></div>
+      <div class="stat"><div class="v">${bigNum(vol)}</div><div class="k">${state.unit} lifted</div></div>
+      <div class="stat"><div class="v">${bestStreak(ws)}</div><div class="k">Best week streak</div></div>
+      <div class="stat"><div class="v">${prs}</div><div class="k">Personal records</div></div>
+    </div>
+    ${r.year ? '' : `<div class="small muted stats-foot">Since ${esc(fmtDate(r.from, { year: 'numeric', month: 'short', day: 'numeric' }))}</div>`}
+
+    <div class="label">Every ${per}</div>
+    <div class="seg" style="display:flex">
+      ${[['workouts', 'Workouts'], ['sets', 'Sets'], ['volume', 'Weight lifted']].map(([k, l]) => `<button style="flex:1" class="${progressChart === k ? 'active' : ''}" data-act="progress-chart" data-v="${k}">${l}</button>`).join('')}
+    </div>
+    <div class="card" style="margin-top:10px">
+      <div class="row between small" style="margin-bottom:6px">
+        <span class="muted">Total: <b class="ink">${metric.show(bars.reduce((t, b) => t + b.v, 0))}</b> ${metric.unit}</span>
+        <span class="muted">${per === 'year' ? 'Yearly' : 'Monthly'} average: ${metric.show(Math.round(avg * 10) / 10)}</span>
+      </div>
+      ${barChart(bars, { label: `${metric.unit} per ${per}`, format: v => `${metric.show(v)} ${metric.unit}` })}
+    </div>`;
+}
+
 views.progress = () => {
   const ws = state.workouts;
   if (!ws.length) return `${goalsSection()}<div class="empty">Your workout stats will show up here after your first workout.</div>${bodyweightSection()}`;
+  const r = statsRange();
 
   const now = new Date();
   const thisWeek = weekStart(now);
@@ -1289,20 +1700,23 @@ views.progress = () => {
   const activeWeeks = Math.max(1, weeks.filter(w => +w + 7 * DAY > firstWorkout).length);
   const avg12 = chart.bars.slice(-activeWeeks).reduce((t, b) => t + b.v, 0) / activeWeeks;
 
-  const logged = state.exercises.filter(e => exerciseHistory(e.id).length);
+  const exHist = id => { const h = exerciseHistory(id); return r ? h.filter(x => inRange(x, r)) : h; };
+  const logged = state.exercises.filter(e => exHist(e.id).length);
   if (!progressEx || !logged.some(e => e.id === progressEx)) {
     // default: most frequently logged
-    progressEx = logged.map(e => [e.id, exerciseHistory(e.id).length]).sort((a, b) => b[1] - a[1])[0]?.[0];
+    progressEx = logged.map(e => [e.id, exHist(e.id).length]).sort((a, b) => b[1] - a[1])[0]?.[0];
   }
-  const hist = progressEx ? exerciseHistory(progressEx) : [];
+  const hist = progressEx ? exHist(progressEx) : [];
   const best = hist.reduce((b, h) => h.best1rm > b.best1rm ? h : b, { best1rm: 0 });
   const first = hist[0], last = hist[hist.length - 1];
   const change = first && last && first !== last ? last.best1rm - first.best1rm : 0;
 
-  const sorted = [...ws].sort((a, b) => new Date(b.date) - new Date(a.date));
+  const sorted = (r ? ws.filter(w => inRange(w, r)) : [...ws]).sort((a, b) => new Date(b.date) - new Date(a.date));
 
   return `
     ${goalsSection()}
+    ${rangeSeg(r)}
+    ${r ? rangeTop(r) : `
     ${(c => `<div class="stats">
       <div class="stat"><div class="v">${c.week}</div><div class="k">This week</div></div>
       <div class="stat"><div class="v">${c.month}</div><div class="k">This month</div></div>
@@ -1323,13 +1737,13 @@ views.progress = () => {
         <span class="muted">${activeWeeks < 12 ? `${activeWeeks}-week` : '12-week'} average: ${chart.f(Math.round(avg12 * 10) / 10)}</span>
       </div>
       ${barChart(chart.bars, { label: `${chart.unit} per week`, format: v => `${chart.f(v)} ${chart.unit}` })}
-    </div>
+    </div>`}
 
-    ${muscleSection()}
-    ${prSection()}
-    ${improvedSection()}
+    ${muscleSection(r)}
+    ${prSection(r)}
+    ${improvedSection(r)}
 
-    <div class="label">Strength trend</div>
+    ${logged.length ? `<div class="label">Strength trend</div>
     <select id="progress-ex">
       ${logged.sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${esc(e.id)}" ${e.id === progressEx ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}
     </select>
@@ -1340,12 +1754,14 @@ views.progress = () => {
       </div>
       ${lineChart(hist.map(h => ({ y: h.best1rm, label: fmtDate(h.date, { month: 'numeric', day: 'numeric' }) })), { unit: state.unit })}
       ${best.best1rm ? `<div class="small muted" style="margin-top:8px">Best set: ${fmt(best.topW)} ${state.unit} × ${best.topR} · ${fmtDate(best.date)}</div>` : ''}
-    </div>
+    </div>` : ''}
 
     ${bodyweightSection()}
 
-    <div class="label">History</div>
-    <div class="list">${sorted.map(workoutRow).join('')}</div>
+    <div class="label">History${r ? ` · ${esc(r.title.toLowerCase())}` : ''}</div>
+    ${sorted.length ? `<div class="list">${(historyAll ? sorted : sorted.slice(0, HISTORY_SHOWN)).map(workoutRow).join('')}</div>
+      ${sorted.length > HISTORY_SHOWN ? `<button class="btn ghost block" style="margin-top:10px" data-act="history-all">${historyAll ? 'Show fewer' : `Show all ${sorted.length} workouts`}</button>` : ''}`
+      : `<div class="muted small">No workouts ${r ? esc(r.label) : ''} yet.</div>`}
   `;
 };
 
@@ -1568,7 +1984,7 @@ function openWorkout(id) {
     </div>
     ${w.entries.map(en => `
       <div class="label">${esc(exById(en.exerciseId)?.name || 'Unknown')}</div>
-      <div class="small">${en.sets.map((s, i) => `<div class="row between" style="padding:4px 0"><span class="muted">Set ${i + 1}</span><span>${fmt(s.w)} ${state.unit} × ${s.r}</span></div>`).join('')}</div>
+      <div class="small">${en.sets.map((s, i) => `<div class="row between" style="padding:4px 0"><span class="muted">Set ${i + 1}</span><span>${isTimed(exById(en.exerciseId)) ? `${s.r} seconds` : `${fmt(s.w)} ${state.unit} × ${s.r}`}</span></div>`).join('')}</div>
     `).join('')}
     <div class="label">Notes</div>
     <textarea id="w-note" placeholder="Add a note to this workout">${esc(w.note)}</textarea>
@@ -1619,7 +2035,7 @@ function openSettings() {
         <button class="btn sm" data-act="recover-data">Restore it</button>
       </div>` : '')(recoverableCopy())}
     <div class="label">Your data</div>
-    <p class="small muted" style="margin-top:0">Everything is stored on this device. Export a backup now and then.</p>
+    <p class="small muted" style="margin-top:0">Everything is stored on this device. Export a backup now and then. <span id="last-backup">${esc(lastBackupText())}</span></p>
     <div class="row">
       <button class="btn ghost" style="flex:1" data-act="export">Export backup</button>
       <label class="btn ghost" style="flex:1">Import<input type="file" id="import-file" accept="application/json" hidden /></label>
@@ -1675,12 +2091,28 @@ document.addEventListener('click', e => {
     case 'start': startWorkout(); break;
     case 'edit-goals': editGoals(); break;
     case 'progress-chart': progressChart = el.dataset.v; render(); break;
+    case 'history-all': {
+      historyAll = !historyAll;
+      const y = window.scrollY; render(); window.scrollTo(0, y); // stay at the list
+      break;
+    }
+    case 'stats-range': state.statsRange = el.dataset.v; save(); render(); break;
     case 'save-goals': {
       const read = sel => { const v = $(sel).value.trim(); if (!v) return null; const n = parseInt(v, 10); return n > 0 && n < 10000 ? n : NaN; };
-      const month = read('#goal-month'), year = read('#goal-year');
-      if (Number.isNaN(month) || Number.isNaN(year)) { toast('Use whole numbers, like 12'); break; }
-      state.goals = { month, year }; save(); closeSheet(); render();
-      toast(month || year ? 'Goals saved' : 'Goals cleared');
+      const month = read('#goal-month'), half = read('#goal-half'), year = read('#goal-year');
+      if ([month, half, year].some(Number.isNaN)) { toast('Use whole numbers, like 12'); break; }
+      state.goals = { month, half, year }; save(); closeSheet(); render();
+      toast(month || half || year ? 'Goals saved' : 'Goals cleared');
+      break;
+    }
+    case 'goal-history': goalHistory(); break;
+    case 'save-prompt-goals': {
+      const read = sel => { const box = $(sel); if (!box) return undefined; const v = box.value.trim(); if (!v) return null; const n = parseInt(v, 10); return n > 0 && n < 10000 ? n : NaN; };
+      const half = read('#prompt-half'), year = read('#prompt-year');
+      if ([half, year].some(Number.isNaN)) { toast('Use whole numbers, like 12'); break; }
+      state.goals = { ...state.goals, ...(half !== undefined && { half }), ...(year !== undefined && { year }) };
+      save(); closeSheet(); render();
+      toast('Goals saved');
       break;
     }
     // Week planner
@@ -1747,7 +2179,7 @@ document.addEventListener('click', e => {
       const en = a.entries[+el.dataset.i];
       const sg = suggestNext(en.exerciseId); if (!sg) break;
       while (en.sets.length < sg.count) en.sets.push({ w: '', r: '' });
-      en.sets.forEach(x => { if (num(x.r) === 0) x.w = sg.w > 0 ? String(sg.w) : x.w; });
+      en.sets.forEach(x => { if (num(x.r) === 0) { x.w = sg.w > 0 ? String(sg.w) : x.w; delete x.wTyped; } });
       save(); render();
       break;
     }
@@ -1913,6 +2345,12 @@ document.addEventListener('click', e => {
       break;
     }
     case 'export': exportBackup(); break;
+    case 'backup-later': {
+      const d = new Date(); d.setDate(d.getDate() + 7);
+      state.backupSnooze = d.toISOString(); save(); render();
+      toast('I’ll remind you again in a week');
+      break;
+    }
     case 'edit-start': {
       if (!a) break;
       let val = timeValue(a.date);
@@ -1961,7 +2399,11 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.set) {
     const [i, j, k] = t.dataset.set.split(':');
-    a.entries[+i].sets[+j][k] = t.value; save();
+    const s = a.entries[+i].sets[+j];
+    s[k] = t.value;
+    if (k === 'w') s.wTyped = true; // your own weight: never overwritten by set 1
+    followFirstSet(+i);
+    save();
   } else if (t.dataset.field && tab === 'train') {
     a[t.dataset.field] = t.value; save();
   }
@@ -1972,8 +2414,12 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (!state.active || !t.dataset.set?.endsWith(':r') || num(t.value) <= 0) return;
-  checkExerciseMilestone(+t.dataset.set.split(':')[0]);
-  if (state.autoRest) startRest();
+  const i = +t.dataset.set.split(':')[0];
+  checkExerciseMilestone(i);
+  // No automatic rest after holds and stretches, or anywhere in a mobility session.
+  const ex = exById(state.active.entries[i]?.exerciseId);
+  const noRest = isMobility(state.active) || isTimed(ex) || exGroups(ex).includes('Stretching');
+  if (state.autoRest && !noRest) startRest();
 });
 
 // Enter in the body weight field logs it.
@@ -1989,6 +2435,12 @@ render();
 renderRest();
 renderStretch();
 updateWakeLock();
+// Ask the browser not to clear the saved data when the device runs low on space.
+navigator.storage?.persisted?.().then(p => p || navigator.storage.persist()).catch(() => {});
+save(); // records this period's goals in the history
+setTimeout(maybeGoalPrompt, 400);
+// The app may stay open over New Year's or midsummer: check again when it comes back.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) maybeGoalPrompt(); });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
